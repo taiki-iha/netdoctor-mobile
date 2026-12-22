@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NetDoctor Mobile 試作（実機確認）</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 15px/1.5 -apple-system, system-ui, sans-serif; margin: 12px; }
+  button { font-size: 17px; min-height: 44px; padding: 0 20px; margin: 4px 8px 4px 0; }
+  pre { white-space: pre-wrap; word-break: break-all; border: 1px solid #8884; border-radius: 8px; padding: 10px; font-size: 12px; }
+</style>
+</head>
+<body>
+<h1 style="font-size:18px">NetDoctor Mobile 試作</h1>
+<p>「試す」→ 終わったら「コピー」して結果を貼ってください。</p>
+<button id="run">試す</button><button id="copy">コピー</button>
+<pre id="out">（未実行）</pre>
+<script>
+(function () {
+  var out = document.getElementById('out');
+  var lines = [];
+  function scrub(s) {
+    return String(s).replace(/^(\s*ip=).*$/gm, '$1<ip>').replace(/(cf-meta-ip\W*)[0-9a-fA-F.:]+/gi, '$1<ip>');
+  }
+  function log(s) { lines.push(scrub(s)); out.textContent = lines.join('\n'); }
+  var seq = 0;
+  function bust(u) { return u + (u.indexOf('?') < 0 ? '?' : '&') + 'r=' + Date.now() + '_' + (++seq); }
+  var TARGETS = [
+    { name: 'down', url: 'https://speed.cloudflare.com/__down?bytes=5000000' },
+    { name: 'up', url: 'https://speed.cloudflare.com/__up', post: true },
+    { name: 'trace-www', url: 'https://www.cloudflare.com/cdn-cgi/trace', trace: true },
+    { name: 'trace-1111', url: 'https://1.1.1.1/cdn-cgi/trace', trace: true }
+  ];
+
+  async function timing(url) {
+    await new Promise(function (r) { setTimeout(r, 50); });
+    var e = performance.getEntriesByName(url);
+    if (!e.length) { log('  timing: エントリなし'); return; }
+    var t = e[e.length - 1];
+    var f = ['domainLookupStart', 'domainLookupEnd', 'connectStart', 'connectEnd', 'secureConnectionStart',
+             'requestStart', 'responseStart', 'responseEnd', 'transferSize', 'nextHopProtocol'];
+    log('  timing: ' + f.map(function (k) { return k + '=' + (typeof t[k] === 'number' ? Math.round(t[k] * 10) / 10 : t[k]); }).join(' '));
+    var st = t.serverTiming;
+    if (st && st.length) {
+      log('  serverTiming: ' + Array.prototype.map.call(st, function (s) { return s.name + '(' + s.description + ')=' + s.duration; }).join(', '));
+    } else { log('  serverTiming: なし'); }
+  }
+
+  async function one(t) {
+    var url = bust(t.url);
+    log('');
+    log('[' + t.name + '] ' + url);
+    var t0 = performance.now();
+    var ac = new AbortController();
+    var timedOut = false;
+    var timer = setTimeout(function () { timedOut = true; ac.abort(); }, 15000);
+    try {
+      var init = { signal: ac.signal };
+      if (t.post) { init.method = 'POST'; init.headers = { 'Content-Type': 'text/plain' }; init.body = new Array(1048577).join('a'); }
+      var res = await fetch(url, init);
+      var tHead = performance.now() - t0;
+      log('  状態: ' + res.status + ' / ヘッダ到着 ' + Math.round(tHead) + 'ms');
+      log('  cf-meta-colo: ' + (res.headers.get('cf-meta-colo') || 'なし') + ' / cf-meta-asn: ' + (res.headers.get('cf-meta-asn') || 'なし'));
+      if (t.name === 'down') {
+        var rd = res.body && res.body.getReader ? res.body.getReader() : null;
+        if (!rd) { log('  getReader なし'); await res.arrayBuffer(); }
+        else {
+          var total = 0, n = 0, chunks = [], s0 = performance.now();
+          for (;;) {
+            var r = await rd.read();
+            if (r.done) break;
+            total += r.value.length; n++;
+            if (chunks.length < 20) chunks.push(Math.round(performance.now() - s0) + 'ms:' + total);
+          }
+          log('  塊数=' + n + ' 合計=' + total + ' bytes');
+          log('  先頭20塊(経過ms:累計bytes): ' + chunks.join(' '));
+        }
+      } else if (t.trace) {
+        var body = scrub(await res.text());
+        log('  本文先頭80: ' + JSON.stringify(body.slice(0, 80)));
+      } else {
+        await res.text();
+      }
+      log('  所要: ' + Math.round(performance.now() - t0) + 'ms');
+      await timing(url);
+    } catch (e) {
+      if (timedOut) { log('  タイムアウト(15秒)'); }
+      else { log('  例外: ' + (e && e.message) + ' (' + Math.round(performance.now() - t0) + 'ms)'); }
+      await timing(url);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  document.getElementById('run').onclick = async function () {
+    var b = this; b.disabled = true;
+    lines = [];
+    log('UA: ' + navigator.userAgent);
+    log("'connection' in navigator: " + ('connection' in navigator));
+    log('時刻: ' + new Date().toString());
+    try {
+      for (var i = 0; i < TARGETS.length; i++) { await one(TARGETS[i]); }
+      log('');
+      log('完了');
+    } finally {
+      b.disabled = false;
+    }
+  };
+
+  document.getElementById('copy').onclick = async function () {
+    var text = out.textContent;
+    try { await navigator.clipboard.writeText(text); log('（コピーしました）'); return; } catch (e) {}
+    var r = document.createRange(); r.selectNodeContents(out);
+    var sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+    try { document.execCommand('copy'); log('（コピーしました）'); } catch (e2) { log('（コピー失敗。長押しで選択してください）'); }
+  };
+})();
+</script>
+</body>
+</html>

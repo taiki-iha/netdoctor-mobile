@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#e9eaec" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141517" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="NetDoctor">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>NetDoctor</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="app.css">
+<script type="module" src="js/ui.js"></script>
+</head>
+<body>
+<header class="bar">
+  <div class="brand">
+    <h1>NetDoctor</h1>
+    <p class="sub">回線の診断</p>
+  </div>
+  <button id="run" class="btn primary" type="button">診断する</button>
+</header>
+
+<main>
+  <section id="status" class="status idle">
+    <p id="stage" class="stage" aria-live="polite"></p>
+    <p id="keep" class="keep" hidden>画面を開いたままにしてください（約30秒）</p>
+  </section>
+
+  <p id="notice" class="notice" hidden role="alert"></p>
+  <p id="intro" class="intro">「診断する」を押すと、Web会議・ページ表示・YouTube が快適に使えるかを約30秒で調べます。</p>
+
+  <div class="grid">
+    <div class="col">
+      <section class="card" aria-labelledby="h-verdict">
+        <h2 id="h-verdict">判定<span id="partial" class="partial" hidden>途中結果</span></h2>
+        <ul class="verdicts">
+          <li class="verdict" id="v-meeting" data-grade="none">
+            <span class="mark" aria-hidden="true">—</span>
+            <div class="vtext"><span class="vname">Web会議</span><span class="reason">未測定</span></div>
+          </li>
+          <li class="verdict" id="v-page" data-grade="none">
+            <span class="mark" aria-hidden="true">—</span>
+            <div class="vtext"><span class="vname">ページ表示</span><span class="reason">未測定</span></div>
+          </li>
+          <li class="verdict" id="v-video" data-grade="none">
+            <span class="mark" aria-hidden="true">—</span>
+            <div class="vtext"><span class="vname">YouTube</span><span class="reason">未測定</span></div>
+          </li>
+        </ul>
+        <p id="captive" class="captive" hidden><a class="btn link" href="http://captive.apple.com">ログイン画面を開く</a></p>
+      </section>
+
+      <section class="card" aria-labelledby="h-cause">
+        <h2 id="h-cause">原因と対処</h2>
+        <ul id="causes" class="causes"></ul>
+        <ol id="advice" class="advice"></ol>
+        <p id="cause-empty" class="muted">診断すると、ここに原因と自分でできる対処が出ます。</p>
+      </section>
+    </div>
+
+    <div class="col">
+      <section class="card" aria-labelledby="h-detail">
+        <h2 id="h-detail">詳しい数値</h2>
+        <div class="speeds">
+          <div class="speed">
+            <span class="label">下り</span>
+            <span class="big" id="d-down">—</span>
+            <span class="hint">目安 10 Mbps 以上</span>
+          </div>
+          <div class="speed">
+            <span class="label">上り <span class="tag">参考値</span></span>
+            <span class="big" id="d-up">—</span>
+            <span class="hint">判定には使いません</span>
+          </div>
+        </div>
+        <div id="chart" class="chart" aria-hidden="true">
+          <svg id="chart-svg" width="100%" height="72" preserveAspectRatio="none">
+            <line class="axis" x1="0" y1="71.5" x2="100%" y2="71.5"></line>
+            <polyline id="line-down" class="line-down" points=""></polyline>
+            <polyline id="line-up" class="line-up" points=""></polyline>
+          </svg>
+          <p class="legend"><span class="key key-down"></span>下り <span class="key key-up"></span>上り</p>
+        </div>
+        <dl class="table">
+          <div><dt>遅延</dt><dd id="d-ping">—</dd><dd class="hint">目安 100ms 未満</dd></div>
+          <div><dt>揺れ</dt><dd id="d-jitter">—</dd><dd class="hint">目安 30ms 未満</dd></div>
+          <div><dt>取りこぼし</dt><dd id="d-loss">—</dd><dd class="hint">目安 1% 未満</dd></div>
+          <div><dt>混雑時の遅延</dt><dd id="d-loaded">—</dd><dd class="hint" id="d-loaded-delta">無負荷との差 —</dd></div>
+          <div><dt>DNS</dt><dd id="d-dns">—</dd><dd class="hint">目安 100ms 未満</dd></div>
+          <div><dt>接続</dt><dd id="d-connect">—</dd><dd class="hint"></dd></div>
+          <div><dt>応答</dt><dd id="d-ttfb">—</dd><dd class="hint">目安 800ms 未満</dd></div>
+          <div><dt>接続先</dt><dd id="d-colo">—</dd><dd class="hint" id="d-asn"></dd></div>
+          <div><dt>通信量</dt><dd id="d-used">—</dd><dd class="hint"></dd></div>
+        </dl>
+      </section>
+    </div>
+  </div>
+
+  <section class="card" id="place-card" aria-labelledby="h-place" hidden>
+    <h2 id="h-place">場所</h2>
+    <label class="field">
+      <span class="label">この結果の場所</span>
+      <select id="place-select"></select>
+    </label>
+    <label class="field" id="place-new-wrap" hidden>
+      <span class="label">新しい場所の名前</span>
+      <input id="place-new" type="text" maxlength="40" autocomplete="off" enterkeyhint="done" placeholder="例: 自宅、〇〇ホテル 812号室">
+    </label>
+    <button id="save" class="btn" type="button">この場所で記録</button>
+    <p id="save-msg" class="muted" hidden></p>
+  </section>
+
+  <section class="card" id="history-card" aria-labelledby="h-history">
+    <h2 id="h-history" tabindex="-1">履歴</h2>
+    <div id="compare" class="compare" hidden>
+      <p class="label" id="compare-title"></p>
+      <ul id="compare-list" class="compare-list"></ul>
+    </div>
+    <ol id="history-list" class="history"></ol>
+    <p id="history-empty" class="muted">まだ記録はありません。</p>
+    <div class="clear-row">
+      <button id="clear" class="btn subtle" type="button">全削除</button>
+      <div id="clear-confirm" class="confirm" hidden>
+        <p>履歴をすべて削除します。元に戻せません。</p>
+        <button id="clear-yes" class="btn danger" type="button">削除する</button>
+        <button id="clear-no" class="btn subtle" type="button">やめる</button>
+      </div>
+    </div>
+    <p class="note">履歴はこの端末のこのブラウザの中だけに保存されます。ホーム画面から開いた場合とSafariで開いた場合は別々です。</p>
+  </section>
+  <p id="history-off" class="muted" hidden>この画面では履歴を保存できません（プライベートブラウズなど）</p>
+
+  <section class="card" aria-labelledby="h-copy">
+    <h2 id="h-copy" class="visually-hidden">結果をコピー</h2>
+    <button id="copy" class="btn wide" type="button" disabled>結果をコピー</button>
+    <p id="copy-msg" class="muted" hidden></p>
+    <textarea id="copy-text" class="copytext" readonly hidden rows="12" aria-label="コピー用の結果テキスト"></textarea>
+  </section>
+</main>
+</body>
+</html>
