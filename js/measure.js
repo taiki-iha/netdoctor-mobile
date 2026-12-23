@@ -211,6 +211,7 @@ export async function runDiagnosis({
       if (i === 0) continue;            // connection setup, discarded
       attempts++;
       if (ms === null) lost++; else ok.push(ms);
+      progress({ stage: 'idle', sample: { ms, lost: ms === null } });
     }
     // zero successes = the idle target is unreachable/blocked, not 100% loss: leave unmeasured
     if (attempts > 0 && ok.length > 0) {
@@ -319,7 +320,10 @@ export async function runDiagnosis({
         try {
           const r = await probe(`${TRACE_ONE}?r=${bust()}`, Math.min(lim.probeTimeoutMs, end - now()), stage.signal);
           if (r.ok) loadedSamples.push(r.ms); // an in-flight probe is aborted when the download ends
-        } catch { /* ignore */ }
+          progress({ stage: 'down', sample: { ms: r.ok ? r.ms : null, lost: !r.ok } });
+        } catch {
+          if (!done()) progress({ stage: 'down', sample: { ms: null, lost: true } }); // an aborted probe is not a loss
+        }
         await sleep(lim.intervalMs - (now() - ts), stage.signal);
       }
     })() : Promise.resolve();

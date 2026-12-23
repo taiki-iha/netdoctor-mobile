@@ -1,6 +1,7 @@
 import { runDiagnosis } from './measure.js';
 import { judge, gradeMark } from './judge.js';
 import { createHistory } from './history.js';
+import { addBeat, dropPending, layoutBeats, wavePoints, headline } from './pulse.js';
 import { coloName, fmtMs, fmtMbps, copyText } from './format.js';
 
 const $ = (id) => document.getElementById(id);
@@ -43,6 +44,7 @@ const state = {
   upSeries: [],
   startedAt: 0,
   lastStage: null,
+  idleSamples: [],
 };
 
 // ---------- small DOM helpers (textContent only) ----------
@@ -140,6 +142,107 @@ if (typeof ResizeObserver === 'function') {
   }).observe($('chart'));
 }
 
+// ---------- monitor (ECG) ----------
+// Idle samples arrive in a burst and play back at two beats a second. While downloading,
+// samples arrive every 250 ms and the tape runs twice as fast, so those beats are live.
+const WAVE_H = 96;
+const WAVE_MID = 62;
+const TAPE_SPEED = 88; // px per second = two beats
+const TAPE_SPEED_DOWN = 176; // four beats
+const reduceMotion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
+const wave = { w: 300, beats: [], head: 0, last: 0, raf: 0, shown: null };
+
+function setWave(pts) { $('wave-line').setAttribute('points', pts); }
+function setReading(label, value) { setText('r-label', label); setText('r-value', value); }
+
+// All samples fitted into one still frame.
+function drawStill(samples) {
+  const { beats, width } = layoutBeats(samples);
+  const scale = Math.min(1, wave.w / (width || 1));
+  setWave(wavePoints(beats, { width: wave.w, mid: WAVE_MID, scale }));
+}
+function showBeatReading(beat) {
+  // from the download on, the reading shows speed instead
+  if (STAGE_ORDER.indexOf(state.lastStage) >= STAGE_ORDER.indexOf('down') && (state.downSeries.length || state.upSeries.length)) return;
+  if (!beat || beat === wave.shown) return;
+  wave.shown = beat;
+  setReading('遅延', beat.lost ? '取りこぼし' : fmtMs(beat.ms));
+}
+// Moves the tape to the current time. Also called when a sample arrives, so a beat
+// lands in the right place even if the browser is skipping frames.
+function advanceTape() {
+  if (!wave.raf) return;
+  const now = performance.now();
+  const speed = state.lastStage === 'down' ? TAPE_SPEED_DOWN : TAPE_SPEED;
+  wave.head += (Math.max(0, now - wave.last) / 1000) * speed;
+  wave.last = now;
+}
+function tick() {
+  advanceTape();
+  setWave(wavePoints(wave.beats, { from: wave.head - wave.w, width: wave.w, mid: WAVE_MID }));
+  let passed = null;
+  for (const b of wave.beats) if (b.x <= wave.head) passed = b; else break;
+  showBeatReading(passed);
+  wave.raf = requestAnimationFrame(tick);
+}
+function startWave() {
+  wave.beats = [];
+  wave.head = 0;
+  wave.shown = null;
+  setWave(wavePoints([], { width: wave.w, mid: WAVE_MID }));
+  if (reduceMotion.matches) return;
+  wave.last = performance.now();
+  wave.raf = requestAnimationFrame(tick);
+}
+// The download has its own latency samples: show them right away instead of queueing
+// them behind idle beats. All idle samples are still in the result's still frame.
+function startLoadedBeats() {
+  wave.beats = wave.raf ? dropPending(wave.beats, wave.head) : [];
+}
+function stopWave() {
+  cancelAnimationFrame(wave.raf);
+  wave.raf = 0;
+}
+function pushSample(sample) {
+  const beat = addBeat(wave.beats, sample, wave.raf ? wave.head + 12 : 0);
+  if (!wave.raf) {
+    drawStill(wave.beats);
+    showBeatReading(beat);
+  }
+}
+function resizeWave(w) {
+  wave.w = w;
+  $('wave-svg').setAttribute('viewBox', `0 0 ${w} ${WAVE_H}`);
+  let d = '';
+  for (let x = 24; x < w; x += 24) d += `M${x} 0V${WAVE_H}`;
+  for (let y = 14; y < WAVE_H; y += 24) d += `M0 ${y}H${w}`;
+  $('wave-grid').setAttribute('d', d);
+  if (!wave.raf) drawStill(state.running ? wave.beats : state.idleSamples);
+}
+if (typeof ResizeObserver === 'function') {
+  new ResizeObserver((entries) => {
+    const w = Math.round(entries[0].contentRect.width);
+    if (w > 0 && w !== wave.w) resizeWave(w);
+  }).observe($('wave'));
+}
+
+function renderSteps() {
+  const at = STAGE_ORDER.indexOf(state.lastStage);
+  for (const li of $('steps').children) {
+    const i = STAGE_ORDER.indexOf(li.dataset.stage);
+    li.dataset.state = i < at ? 'done' : i === at ? 'now' : 'todo';
+  }
+}
+function renderResultMonitor(m) {
+  setText('stage', headline(m, state.verdict));
+  drawStill(state.idleSamples);
+  setReading('下り', fmtMbps(m.down && m.down.mbps));
+  setText('r-sub', `上り ${fmtMbps(m.up && m.up.mbps)}、遅延 ${fmtMs(m.idle && m.idle.avgMs)}、揺れ ${fmtMs(m.idle && m.idle.jitterMs)}`);
+  $('reading').hidden = m.reachable === false;
+  $('verdicts').hidden = false;
+  $('monitor').dataset.state = 'result';
+}
+
 // ---------- place ----------
 function fillPlaces(selected) {
   const sel = $('place-select');
@@ -228,9 +331,19 @@ function setRunning(on) {
   const b = $('run');
   b.textContent = on ? '中止' : '診断する';
   b.classList.toggle('running', on);
-  $('status').classList.toggle('idle', !on);
   $('keep').hidden = !on;
-  if (!on) setText('stage', '');
+  $('steps').hidden = !on;
+  if (on) {
+    $('monitor').dataset.state = 'running';
+    $('verdicts').hidden = true;
+    $('reading').hidden = false;
+    setReading('遅延', '—');
+    setText('r-sub', '');
+    renderSteps();
+    startWave();
+  } else {
+    stopWave();
+  }
 }
 
 // For an aborted run, drop the inputs of every stage that did not complete, so the
@@ -250,18 +363,27 @@ function completedOnly(m) {
 }
 
 function onProgress(p) {
-  if (STAGES[p.stage]) {
+  advanceTape(); // before the stage (and so the speed) changes
+  if (STAGES[p.stage] && p.stage !== state.lastStage) { // once per stage: the text is a live region
     state.lastStage = p.stage;
     setText('stage', STAGES[p.stage]);
+    renderSteps();
+    if (p.stage === 'down') startLoadedBeats();
+  }
+  if (p.sample) {
+    if (p.stage === 'idle') state.idleSamples.push(p.sample);
+    pushSample(p.sample);
   }
   if (p.down && Array.isArray(p.down.series)) {
     state.downSeries = p.down.series.slice();
     setText('d-down', fmtMbps(p.down.mbps));
+    if (state.downSeries.length) setReading('下り', fmtMbps(p.down.mbps));
     drawChart();
   }
   if (p.up && isNum(p.up.mbps)) {
     state.upSeries.push(p.up.mbps);
     setText('d-up', fmtMbps(p.up.mbps));
+    setReading('上り', fmtMbps(p.up.mbps));
     drawChart();
   }
 }
@@ -275,9 +397,9 @@ async function start() {
   state.downSeries = [];
   state.upSeries = [];
   state.lastStage = null;
+  state.idleSamples = [];
   state.startedAt = Date.now();
   $('notice').hidden = true;
-  $('partial').hidden = true;
   $('intro').hidden = true;
   $('place-card').hidden = true;
   $('copy').disabled = true;
@@ -299,13 +421,13 @@ async function start() {
   drawChart();
   renderVerdict(state.verdict);
   renderDetails(m);
+  renderResultMonitor(m.aborted ? completedOnly(m) : m);
   $('copy').disabled = false;
 
   if (m.aborted) {
     const n = $('notice');
     n.textContent = state.hiddenAbort ? MSG_HIDDEN : MSG_CANCEL;
     n.hidden = false;
-    $('partial').hidden = false;
   } else if (history.available && m.reachable !== false) {
     fillPlaces(history.suggestPlace(m.meta && m.meta.asn, m.meta && m.meta.colo));
     $('save').disabled = false;
@@ -418,6 +540,7 @@ $('copy').addEventListener('click', () => {
 });
 
 // initial paint
+resizeWave(wave.w);
 renderVerdict(null);
 renderDetails(null);
 renderHistory();
