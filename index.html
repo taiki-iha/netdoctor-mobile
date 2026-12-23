@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#e9eaec" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#141517" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#e3efec" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#082b2f" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="NetDoctor">
@@ -27,35 +27,47 @@
 </header>
 
 <main>
-  <section id="status" class="status idle">
-    <p id="stage" class="stage" aria-live="polite"></p>
-    <p id="keep" class="keep" hidden>画面を開いたままにしてください（約30秒）</p>
-  </section>
-
   <p id="notice" class="notice" hidden role="alert"></p>
-  <p id="intro" class="intro">「診断する」を押すと、Web会議・ページ表示・YouTube が快適に使えるかを約30秒で調べます。</p>
+  <section id="monitor" class="monitor" data-state="idle" aria-labelledby="stage">
+    <h2 id="stage" class="stage" aria-live="polite">回線の脈をとります</h2>
+    <p id="keep" class="keep" hidden>画面を開いたままにしてください（約30秒）</p>
+    <div id="wave" class="wave" aria-hidden="true">
+      <svg id="wave-svg" width="100%" height="96">
+        <path id="wave-grid" class="wave-grid" d=""></path>
+        <polyline id="wave-line" class="wave-line" points=""></polyline>
+      </svg>
+    </div>
+    <p id="intro" class="intro">「診断する」を押すと、Web会議・ページ表示・YouTube が快適に使えるかを約30秒で調べます。</p>
+    <div id="reading" class="reading" hidden>
+      <p class="reading-main"><span id="r-label"></span> <span id="r-value" class="reading-value">—</span></p>
+      <p id="r-sub" class="reading-sub"></p>
+    </div>
+    <ol id="steps" class="steps" aria-hidden="true" hidden>
+      <li data-stage="connect">接続</li>
+      <li data-stage="idle">遅延</li>
+      <li data-stage="page">応答</li>
+      <li data-stage="down">下り</li>
+      <li data-stage="up">上り</li>
+    </ol>
+    <ul id="verdicts" class="verdicts" hidden>
+      <li class="verdict" id="v-meeting" data-grade="none">
+        <span class="mark" aria-hidden="true">—</span>
+        <div class="vtext"><span class="vname">Web会議</span><span class="reason">未測定</span></div>
+      </li>
+      <li class="verdict" id="v-page" data-grade="none">
+        <span class="mark" aria-hidden="true">—</span>
+        <div class="vtext"><span class="vname">ページ表示</span><span class="reason">未測定</span></div>
+      </li>
+      <li class="verdict" id="v-video" data-grade="none">
+        <span class="mark" aria-hidden="true">—</span>
+        <div class="vtext"><span class="vname">YouTube</span><span class="reason">未測定</span></div>
+      </li>
+    </ul>
+    <p id="captive" class="captive" hidden><a class="btn link" href="http://captive.apple.com">ログイン画面を開く</a></p>
+  </section>
 
   <div class="grid">
     <div class="col">
-      <section class="card" aria-labelledby="h-verdict">
-        <h2 id="h-verdict">判定<span id="partial" class="partial" hidden>途中結果</span></h2>
-        <ul class="verdicts">
-          <li class="verdict" id="v-meeting" data-grade="none">
-            <span class="mark" aria-hidden="true">—</span>
-            <div class="vtext"><span class="vname">Web会議</span><span class="reason">未測定</span></div>
-          </li>
-          <li class="verdict" id="v-page" data-grade="none">
-            <span class="mark" aria-hidden="true">—</span>
-            <div class="vtext"><span class="vname">ページ表示</span><span class="reason">未測定</span></div>
-          </li>
-          <li class="verdict" id="v-video" data-grade="none">
-            <span class="mark" aria-hidden="true">—</span>
-            <div class="vtext"><span class="vname">YouTube</span><span class="reason">未測定</span></div>
-          </li>
-        </ul>
-        <p id="captive" class="captive" hidden><a class="btn link" href="http://captive.apple.com">ログイン画面を開く</a></p>
-      </section>
-
       <section class="card" aria-labelledby="h-cause">
         <h2 id="h-cause">原因と対処</h2>
         <ul id="causes" class="causes"></ul>
